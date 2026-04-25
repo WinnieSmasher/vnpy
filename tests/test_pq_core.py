@@ -69,6 +69,35 @@ def test_quality_report_detects_common_a_share_data_problems() -> None:
     assert not report.passed
 
 
+def test_quality_report_allows_tiny_index_ohlc_rounding_noise() -> None:
+    bars = pd.DataFrame(
+        [
+            {
+                "date": "2024-01-02",
+                "open": 2809.519,
+                "high": 2823.749,
+                "low": 2735.486,
+                "close": 2735.485,
+                "volume": 1000,
+            }
+        ]
+    )
+
+    report = check_bar_quality("399006.SZ", bars)
+
+    assert report.ohlc_inconsistent_rows == []
+    assert report.passed
+
+
+def test_quality_report_empty_data_never_passes() -> None:
+    bars = pd.DataFrame(columns=["date", "open", "high", "low", "close", "volume", "turnover"])
+
+    report = check_bar_quality("510300.SH", bars)
+
+    assert report.row_count == 0
+    assert not report.passed
+
+
 def test_factor_decay_disables_unstable_public_factor_candidate() -> None:
     factors = pd.DataFrame(
         {
@@ -241,6 +270,61 @@ def test_free_data_pipeline_keeps_raw_normalized_and_quality_outputs(tmp_path: P
     assert (tmp_path / "normalized" / "bars" / "000001.SZ.parquet").exists()
     assert (tmp_path / "reports" / "quality_000001_SZ.json").exists()
     assert result.quality_reports[0].passed
+
+
+def test_free_data_pipeline_preserves_low_frequency_risk_columns(tmp_path: Path) -> None:
+    class RichFakeProvider(FakeFreeProvider):
+        def fetch_daily(self, symbol: str, start: str, end: str) -> pd.DataFrame:
+            frame = super().fetch_daily(symbol, start, end)
+            frame["pre_close"] = [9.9, 10.2]
+            frame["turnover_rate"] = [0.8, 0.7]
+            frame["trade_status"] = [1, 1]
+            frame["pct_chg"] = [3.03, -0.98]
+            frame["is_st"] = [0, 0]
+            return frame
+
+    pipeline = FreeDataPipeline(tmp_path, provider=RichFakeProvider())
+
+    pipeline.bootstrap(start="20240102", end="20240103", limit=1)
+    normalized = pd.read_parquet(tmp_path / "normalized" / "bars" / "000001.SZ.parquet")
+
+    assert {"pre_close", "turnover_rate", "trade_status", "pct_chg", "is_st"}.issubset(normalized.columns)
+
+
+def test_free_data_pipeline_uses_provider_calendar_for_missing_days(tmp_path: Path) -> None:
+    class CalendarFakeProvider(FakeFreeProvider):
+        def fetch_daily(self, symbol: str, start: str, end: str) -> pd.DataFrame:
+            return pd.DataFrame(
+                [
+                    {
+                        "date": "2024-01-02",
+                        "open": 10,
+                        "high": 10.5,
+                        "low": 9.9,
+                        "close": 10.2,
+                        "volume": 1000,
+                        "turnover": 10200,
+                    },
+                    {
+                        "date": "2024-01-04",
+                        "open": 10.1,
+                        "high": 10.4,
+                        "low": 10.0,
+                        "close": 10.3,
+                        "volume": 900,
+                        "turnover": 9270,
+                    },
+                ]
+            )
+
+        def list_trade_dates(self, start: str, end: str) -> list[pd.Timestamp]:
+            return list(pd.to_datetime(["2024-01-02", "2024-01-03", "2024-01-04"]))
+
+    pipeline = FreeDataPipeline(tmp_path, provider=CalendarFakeProvider())
+
+    result = pipeline.bootstrap(start="20240102", end="20240104", limit=1)
+
+    assert result.quality_reports[0].missing_dates == ["2024-01-03"]
 
 
 def test_doctor_reports_free_data_dependencies(capsys: pytest.CaptureFixture[str]) -> None:

@@ -97,6 +97,23 @@ class BaoStockDailyProvider:
         symbols = sorted(set(symbols))
         return symbols[:limit] if limit else symbols
 
+    def list_trade_dates(self, start: str, end: str) -> list[pd.Timestamp]:
+        bs = self._ensure_login()
+        query = bs.query_trade_dates(
+            start_date=_to_baostock_date(start),
+            end_date=_to_baostock_date(end),
+        )
+        rows: list[list[str]] = []
+        while query.error_code == "0" and query.next():
+            rows.append(query.get_row_data())
+        if query.error_code != "0":
+            raise RuntimeError(f"baostock query_trade_dates failed: {query.error_msg}")
+        frame = pd.DataFrame(rows, columns=query.fields)
+        if frame.empty:
+            return []
+        open_days = frame[frame["is_trading_day"].astype(str) == "1"]["calendar_date"]
+        return list(pd.to_datetime(open_days))
+
     def fetch_daily(self, symbol: str, start: str, end: str) -> pd.DataFrame:
         bs = self._ensure_login()
         query = bs.query_history_k_data_plus(
@@ -152,6 +169,12 @@ class FreeDataPipeline:
         if limit and symbols:
             selected = selected[:limit]
 
+        provider_calendar = expected_dates
+        if provider_calendar is None:
+            list_trade_dates = getattr(self.provider, "list_trade_dates", None)
+            if callable(list_trade_dates):
+                provider_calendar = list_trade_dates(start, end)
+
         raw_paths: list[Path] = []
         normalized_paths: list[Path] = []
         report_paths: list[Path] = []
@@ -162,7 +185,8 @@ class FreeDataPipeline:
             raw_path = self._save_raw(symbol, data)
             normalized = standardize_bar_dataframe(data)
             normalized_path = self.normalized_store.save(symbol, normalized)
-            report = check_bar_quality(symbol, normalized, expected_dates=expected_dates)
+            symbol_expected_dates = _expected_dates_for_symbol(normalized, provider_calendar)
+            report = check_bar_quality(symbol, normalized, expected_dates=symbol_expected_dates)
             report_path = save_quality_report(report, self.output_dir, f"quality_{symbol.replace('.', '_')}")
 
             raw_paths.append(raw_path)
@@ -199,3 +223,17 @@ def _to_baostock_date(value: str | None) -> str:
 def _is_supported_a_share_code(code: str) -> bool:
     lowered = code.lower()
     return lowered.startswith(("sh.60", "sz.00", "sz.30"))
+
+
+def _expected_dates_for_symbol(
+    data: pd.DataFrame,
+    expected_dates: pd.Series | pd.DatetimeIndex | list | None,
+) -> pd.DatetimeIndex | None:
+    if expected_dates is None or data.empty:
+        return None
+
+    calendar = pd.DatetimeIndex(pd.to_datetime(expected_dates).normalize())
+    dates = pd.to_datetime(data["date"]).dt.normalize()
+    start = dates.min()
+    end = dates.max()
+    return calendar[(calendar >= start) & (calendar <= end)]

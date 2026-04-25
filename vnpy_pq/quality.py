@@ -22,6 +22,7 @@ def check_bar_quality(
     expected_dates: pd.Series | pd.DatetimeIndex | list | None = None,
     abnormal_return_threshold: float = 0.2,
     adjustment_return_threshold: float = 0.35,
+    ohlc_relative_tolerance: float = 0.0001,
 ) -> DataQualityReport:
     df = standardize_bar_dataframe(bars)
     normalized = normalize_symbol(symbol)
@@ -36,12 +37,13 @@ def check_bar_quality(
 
     price_cols = ["open", "high", "low", "close"]
     negative_price_rows = df.index[(df[price_cols] < 0).any(axis=1)].tolist()
+    tolerance = df[price_cols].abs().max(axis=1).fillna(0) * ohlc_relative_tolerance
     ohlc_mask = (
-        (df["high"] < df["low"])
-        | (df["open"] > df["high"])
-        | (df["open"] < df["low"])
-        | (df["close"] > df["high"])
-        | (df["close"] < df["low"])
+        (df["high"] < df["low"] - tolerance)
+        | (df["open"] > df["high"] + tolerance)
+        | (df["open"] < df["low"] - tolerance)
+        | (df["close"] > df["high"] + tolerance)
+        | (df["close"] < df["low"] - tolerance)
     )
     ohlc_inconsistent_rows = df.index[ohlc_mask].tolist()
 

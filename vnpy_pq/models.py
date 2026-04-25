@@ -19,6 +19,8 @@ class DataQualityReport:
 
     @property
     def passed(self) -> bool:
+        if self.row_count <= 0:
+            return False
         return not any(
             [
                 self.missing_dates,

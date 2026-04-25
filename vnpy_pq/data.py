@@ -13,6 +13,13 @@ from .symbols import normalize_symbol, split_symbol, to_akshare_symbol, to_vnpy_
 
 
 BAR_COLUMNS: list[str] = ["date", "open", "high", "low", "close", "volume", "turnover"]
+OPTIONAL_BAR_COLUMNS: list[str] = [
+    "pre_close",
+    "turnover_rate",
+    "trade_status",
+    "pct_chg",
+    "is_st",
+]
 
 
 def standardize_bar_dataframe(data: pd.DataFrame) -> pd.DataFrame:
@@ -32,9 +39,10 @@ def standardize_bar_dataframe(data: pd.DataFrame) -> pd.DataFrame:
     missing = [col for col in BAR_COLUMNS if col not in df.columns]
     if missing:
         raise ValueError(f"Missing bar columns: {missing}")
-    df = df[BAR_COLUMNS].copy()
+    columns = BAR_COLUMNS + [col for col in OPTIONAL_BAR_COLUMNS if col in df.columns]
+    df = df[columns].copy()
     df["date"] = pd.to_datetime(df["date"])
-    for col in ["open", "high", "low", "close", "volume", "turnover"]:
+    for col in [col for col in columns if col != "date"]:
         df[col] = pd.to_numeric(df[col], errors="coerce")
     return df.sort_values("date").reset_index(drop=True)
 
