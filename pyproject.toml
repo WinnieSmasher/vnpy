@@ -49,6 +49,11 @@ alpha = [
     "torch>=2.6.0",
     "pyarrow>=19.0.1",
 ]
+personal = [
+    "akshare",
+    "baostock",
+    "tushare",
+]
 dev = [
     "pandas-stubs>=2.2.3.250308",
     "hatchling>=1.27.0",
@@ -71,11 +76,11 @@ path = "vnpy/__init__.py"
 pattern = "__version__ = ['\"](?P<version>[^'\"]+)['\"]"
 
 [tool.hatch.build.targets.wheel]
-packages = ["vnpy"]
+packages = ["vnpy", "vnpy_pq"]
 include-package-data = true
 
 [tool.hatch.build.targets.sdist]
-include = ["vnpy*"]
+include = ["vnpy*", "vnpy_pq*", "pq_setting.example.json"]
 
 [tool.hatch.build.hooks.custom]
 path = "vnpy/trader/locale/build_hook.py"
